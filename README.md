@@ -58,11 +58,11 @@ its data stays in the named volume.
 ## Implementation milestones
 
 The repository contains database migrations, health checks, and JWT authentication.
-Workspace permissions and the remaining collaboration features are planned.
+Workspace membership, permissions, projects, and tasks are implemented.
 
 1. Authentication (implemented): user registration, password hashing, JWT login, and request validation.
-2. Workspaces: membership and owner/admin/member permissions.
-3. Projects and tasks: CRUD, assignments, status workflows, filtering, and pagination.
+2. Workspaces (implemented): membership and owner/admin/member permissions.
+3. Projects and tasks (implemented): CRUD, assignments, status updates, filtering, and pagination.
 4. Collaboration: comments, labels, audit history, and WebSocket updates.
 5. Delivery: integration tests, OpenAPI documentation, and CI.
 
@@ -83,3 +83,83 @@ There is no refresh-token or logout/revocation endpoint yet.
 `mvn verify` runs authentication integration tests using H2 with Hibernate-generated
 tables. These tests cover HTTP behavior, password hashing, and token validation;
 PostgreSQL migrations still require verification against PostgreSQL.
+
+## Workspace API
+
+All workspace routes require an access token. Create a workspace with
+`POST /api/workspaces` and `{"name":"Engineering"}`; its creator becomes the owner.
+`GET /api/workspaces` returns only workspaces you belong to.
+
+| Method | Endpoint | Body |
+| --- | --- | --- |
+| GET | `/api/workspaces/{id}` | — |
+| PATCH | `/api/workspaces/{id}` | `{"name":"New name"}` |
+| GET | `/api/workspaces/{id}/members` | — |
+| POST | `/api/workspaces/{id}/members` | `{"userId":"<registered-user-id>","role":"MEMBER"}` |
+| PATCH | `/api/workspaces/{id}/members/{userId}` | `{"role":"ADMIN"}` or `{"role":"MEMBER"}` |
+| DELETE | `/api/workspaces/{id}/members/{userId}` | — |
+
+| Action | OWNER | ADMIN | MEMBER |
+| --- | --- | --- | --- |
+| View workspace and membership | Yes | Yes | Yes |
+| Rename workspace | Yes | Yes | No |
+| Add/remove regular members | Yes | Yes | No |
+| Add/remove admins or change roles | Yes | No | No |
+| Leave workspace | No | Yes | Yes |
+
+The owner cannot be removed or demoted, and ownership transfer is not implemented.
+Non-members receive 404; members lacking permission receive 403. Duplicate membership
+returns 409. Creation returns 201, successful removal returns 204.
+Membership changes serialize on the workspace row to keep permission checks and
+updates consistent. The migration backfills owner memberships for existing workspaces.
+Workspace tests cover role boundaries, self-promotion prevention, owner protection,
+validation, and isolation between workspaces using H2.
+
+## Projects and tasks
+
+All routes below start with `/api/workspaces/{workspaceId}/projects` and require
+workspace membership. Owners/admins can create, replace, and delete projects.
+All members can view projects and create, replace, or delete tasks.
+
+| Method | Suffix | Action |
+| --- | --- | --- |
+| POST | (none) | Create project |
+| GET | (none) | List projects |
+| GET / PUT / DELETE | `/{projectId}` | Read / replace / delete project |
+| POST | `/{projectId}/tasks` | Create task |
+| GET | `/{projectId}/tasks` | Search and list tasks |
+| GET / PUT / DELETE | `/{projectId}/tasks/{taskId}` | Read / replace / delete task |
+
+Project request: `{"name":"API","description":"Backend work"}`.
+
+Task request:
+
+```json
+{
+  "title": "Implement search",
+  "description": "Search task titles",
+  "status": "TODO",
+  "priority": "MEDIUM",
+  "assigneeId": null,
+  "dueAt": "2027-01-01T00:00:00Z"
+}
+```
+
+Task title, status, and priority are required on both POST and PUT.
+Statuses are `TODO`, `IN_PROGRESS`, and `DONE`; any transition is allowed,
+including reopening completed tasks. Priorities are `LOW`, `MEDIUM`, and `HIGH`.
+PUT replaces editable fields: omitted description, assigneeId, and dueAt become null.
+Assignees must be workspace members. Removing a member clears their task assignments.
+Deleting a project also deletes its tasks in the same transaction.
+
+List routes accept zero-based `page` (default 0) and `size` (default 20, maximum 100).
+Responses contain `content`, `page`, `size`, `totalElements`, and `totalPages`,
+ordered by creation time and ID. Task lists additionally accept `status`,
+`priority`, `assigneeId`, and `q` (case-insensitive literal title substring).
+Filters combine with AND. For example:
+`/{projectId}/tasks?status=TODO&priority=HIGH&q=search&page=0&size=10`.
+
+Create returns 201, delete returns 204, invalid input returns 400, insufficient
+role returns 403, and inaccessible or mismatched workspace/project/task paths
+return 404. Tests cover CRUD, permissions, assignments, member removal, filters,
+pagination, and isolation using H2; PostgreSQL migrations remain unverified locally.
