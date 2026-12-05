@@ -4,6 +4,9 @@ A full-stack team workspace with a Spring Boot API and Orbit, a polished React f
 
 ## Repository layout
 
+GitHub Actions for PR checks, dev/staging container releases, and production
+promotion are documented in [the workflow guide](.github/WORKFLOWS.md).
+
 - `backend/`: Java 21 API, persistence, Flyway migrations, and integration tests.
 - `frontend/`: React + Vite UI, API client, demo workspace, and browser tests.
 - Root `pom.xml`: Maven aggregator; `mvn verify` still runs backend checks.

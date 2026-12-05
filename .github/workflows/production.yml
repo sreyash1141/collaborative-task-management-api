@@ -1,0 +1,81 @@
+name: Production promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full 40-character commit SHA already released to staging
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-production
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify commit belongs to main
+        id: resolve
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a lowercase full commit SHA" >&2; exit 1; }
+          git cat-file -e "$SOURCE_SHA^{commit}"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+  verify:
+    needs: resolve
+    uses: ./.github/workflows/verify.yml
+    with:
+      source_ref: ${{ needs.resolve.outputs.sha }}
+  promote:
+    needs: [resolve, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve staged image digests and promote
+        env:
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="ghcr.io/${REPOSITORY,,}"
+          # Resolve both images before changing either production tag.
+          for service in backend frontend; do
+            image="$prefix-$service"
+            digest="$(docker buildx imagetools inspect "$image:staging-sha-$SOURCE_SHA" --format '{{.Manifest.Digest}}')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid staged digest" >&2; exit 1; }
+            printf '%s %s\n' "$image" "$digest" >> staged-images.txt
+          done
+          while read -r image digest; do
+            docker buildx imagetools create               --tag "$image:production-sha-$SOURCE_SHA"               --tag "$image:production"               "$image@$digest"
+            echo "- $image@$digest" >> "$GITHUB_STEP_SUMMARY"
+          done < staged-images.txt
+          echo "Promoted staged images without rebuilding. No server deployment was performed." >> "$GITHUB_STEP_SUMMARY"

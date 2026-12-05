@@ -1,0 +1,97 @@
+name: Reusable container release
+
+on:
+  workflow_call:
+    inputs:
+      environment_name:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Build ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: ${{ inputs.environment_name }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate release context and image name
+        id: image
+        env:
+          RELEASE_ENV: ${{ inputs.environment_name }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          SERVICE: ${{ matrix.service }}
+          REF: ${{ github.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RELEASE_ENV:$REF" in
+            dev:refs/heads/dev|dev:refs/heads/develop|staging:refs/heads/main) ;;
+            *) echo "Unsupported environment or branch" >&2; exit 1 ;;
+          esac
+          echo "name=ghcr.io/${REPOSITORY,,}-$SERVICE" >> "$GITHUB_OUTPUT"
+          echo "candidate=$RELEASE_ENV-candidate-$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish candidate
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ steps.image.outputs.candidate }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+  finalize:
+    name: Publish complete release
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment_name }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote both successful candidates
+        env:
+          RELEASE_ENV: ${{ inputs.environment_name }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="ghcr.io/${REPOSITORY,,}"
+          for service in backend frontend; do
+            docker buildx imagetools inspect "$prefix-$service:$RELEASE_ENV-candidate-$SOURCE_SHA" > /dev/null
+          done
+          for service in backend frontend; do
+            image="$prefix-$service"
+            docker buildx imagetools create               --tag "$image:$RELEASE_ENV-sha-$SOURCE_SHA"               --tag "$image:$RELEASE_ENV"               "$image:$RELEASE_ENV-candidate-$SOURCE_SHA"
+            echo "- $image:$RELEASE_ENV-sha-$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "Container release only. No server deployment was performed." >> "$GITHUB_STEP_SUMMARY"
