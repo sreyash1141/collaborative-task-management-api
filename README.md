@@ -171,6 +171,74 @@ validation, and isolation between workspaces using H2.
 
 ## Projects and tasks
 
+### Ticket search, types, and production tracking
+
+Use the workspace search bar (or Ctrl/Cmd+K) to search across every project in
+the selected workspace. Suggestions open the matching ticket directly, including
+tickets in other projects. Search is debounced, paginated, case-insensitive, and
+matches title, description, type, and complete UUID. Multiple words combine with
+AND; each word can match a different field. SQL wildcard characters are treated
+literally. Project-board search uses the same keyword matching rules.
+
+`GET /api/workspaces/{workspaceId}/tickets` accepts `q`, `ticketType`,
+`deploymentState`, `projectId`, `status`, `page`, and `size`. Search is limited to
+members of that workspace. The existing pagination limits apply.
+
+Ticket creation/editing supports `ticketType`: TASK, STORY, JIRA, INCIDENT,
+SERVICE_REQUEST, CATALOGUE_TASK, CHANGE_REQUEST, or BUG. JIRA is an Orbit ticket
+category, not an external Jira integration. Existing tickets default to TASK;
+legacy PUT requests that omit ticketType retain the current type.
+
+The production dashboard appears after selecting a workspace. It includes animated
+counts and a donut chart, a ready queue, deployed history with timestamps, and a
+not-planned view. Click a count to change the list or select a ticket to edit it.
+It refreshes every 20 seconds and after edits, and honors reduced-motion preferences.
+
+Deployment states are NOT_PLANNED, READY_FOR_PRODUCTION, and DEPLOYED.
+Owners/admins manage them; members can view the panel. A ticket must be DONE before
+entering the production queue, and must be READY_FOR_PRODUCTION before DEPLOYED.
+The server records deployedAt once; repeated DEPLOYED updates preserve it.
+Deployed tickets cannot be moved back or reopened. Completed tickets in the ready
+queue can return to NOT_PLANNED before reopening. Omitted deploymentState on a
+legacy PUT preserves the existing value.
+
+- `GET /api/workspaces/{workspaceId}/deployments/summary`: totalTickets,
+  notPlanned, readyForProduction, and deployed counts.
+- `PATCH /api/workspaces/{workspaceId}/projects/{projectId}/tasks/{taskId}/deployment`:
+  `{"deploymentState":"READY_FOR_PRODUCTION"}` or `{"deploymentState":"DEPLOYED"}`.
+- Ticket POST/PUT also accepts deploymentState so edits are atomic.
+
+This is deployment **status tracking**. No endpoint runs production commands or
+deploys code. Migration V6 adds type/deployment fields and consistency constraints.
+
+### High-priority war rooms
+
+An unresolved HIGH task automatically receives a persisted, opaque Jitsi room ID
+when created or escalated. Existing active HIGH tasks are backfilled by migration V5.
+Edits never create duplicate rooms; reopening a HIGH task reuses its room.
+Task responses include `warRoom` (or null), with `id`, `state`, `joinUrl`, and
+`openedAt`. States are ACTIVE, RESOLVED (DONE), or INACTIVE (below HIGH).
+Inactive/resolved responses hide the join URL.
+
+`GET /api/workspaces/{workspaceId}/war-rooms` returns active room-bearing tasks
+across all projects in that workspace. It requires membership and returns 404 to
+non-members. Members see the same URL. Deleting a task/project removes its room
+listing. The UI polls every 10 seconds, refreshes after edits, and shows Join war room
+in both the workspace panel and saved ticket details.
+
+This uses public `meet.jit.si` links: no paid API, subscription, or billing setup.
+The call starts when a host opens the link and signs in to Jitsi, and teammates
+join that same link in a new tab. No call is opened or microphone/camera enabled
+automatically. Demo mode previews the panel without opening real calls.
+
+See [Jitsi's joining guide](https://jitsi.github.io/handbook/docs/user-guide/user-guide-join-jitsi-meeting/).
+Jitsi controls its public service availability and limits. The app does not manage
+call attendance or end live calls: the host ends them in Jitsi. Resolving, downgrading,
+or deleting a ticket only removes the Join action in Orbit.
+Anyone with a previously shared external link may still access it; use Jitsi's
+lobby/password controls and keep links within your team. Orbit's membership
+permissions protect API access, not the external meeting itself.
+
 All routes below start with `/api/workspaces/{workspaceId}/projects` and require
 workspace membership. Owners/admins can create, replace, and delete projects.
 All members can view projects and create, replace, or delete tasks.
@@ -209,7 +277,7 @@ Deleting a project also deletes its tasks in the same transaction.
 List routes accept zero-based `page` (default 0) and `size` (default 20, maximum 100).
 Responses contain `content`, `page`, `size`, `totalElements`, and `totalPages`,
 ordered by creation time and ID. Task lists additionally accept `status`,
-`priority`, `assigneeId`, and `q` (case-insensitive literal title substring).
+`priority`, `assigneeId`, and `q` (case-insensitive keywords across title, description, and type).
 Filters combine with AND. For example:
 `/{projectId}/tasks?status=TODO&priority=HIGH&q=search&page=0&size=10`.
 

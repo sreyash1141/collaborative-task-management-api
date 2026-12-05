@@ -100,6 +100,100 @@ class WorkIntegrationTest {
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
     }
 
+    @Test void warRoomIsSharedStableScopedAndFollowsTicketLifecycle() throws Exception {
+        String path=base+"/"+project+"/tasks";
+        String rooms="/api/workspaces/"+workspace+"/war-rooms";
+        JsonNode created=call(post(path),member,task("Incident","TODO",member),201);
+        String id=created.get("id").asText();
+        String roomId=created.at("/warRoom/id").asText();
+        String url=created.at("/warRoom/joinUrl").asText();
+        assertThat(url).isEqualTo("https://meet.jit.si/OrbitWarRoom-"+roomId);
+        assertThat(call(get(rooms),owner,null,200).get(0).at("/warRoom/joinUrl").asText()).isEqualTo(url);
+        assertThat(call(get(rooms),member,null,200).get(0).at("/warRoom/id").asText()).isEqualTo(roomId);
+        call(get(rooms),outsider,null,404);
+        mvc.perform(get(rooms)).andExpect(status().isUnauthorized());
+        JsonNode updated=call(put(path+"/"+id),owner,task("Incident renamed","IN_PROGRESS",member),200);
+        assertThat(updated.at("/warRoom/id").asText()).isEqualTo(roomId);
+        var lowered=task("Incident","IN_PROGRESS",member);lowered.put("priority","MEDIUM");
+        assertThat(call(put(path+"/"+id),owner,lowered,200).at("/warRoom/state").asText()).isEqualTo("INACTIVE");
+        assertThat(call(get(rooms),owner,null,200).size()).isZero();
+        JsonNode resolved=call(put(path+"/"+id),owner,task("Incident","DONE",member),200);
+        assertThat(resolved.at("/warRoom/state").asText()).isEqualTo("RESOLVED");
+        assertThat(resolved.at("/warRoom/joinUrl").isNull()).isTrue();
+        assertThat(call(get(rooms),member,null,200).size()).isZero();
+        assertThat(call(put(path+"/"+id),member,task("Incident reopened","TODO",member),200).at("/warRoom/id").asText()).isEqualTo(roomId);
+        call(delete("/api/workspaces/"+workspace+"/members/"+member),owner,null,204);
+        call(get(rooms),member,null,404);
+        call(delete(path+"/"+id),owner,null,204);
+        assertThat(call(get(rooms),owner,null,200).size()).isZero();
+    }
+
+    @Test void lowerPriorityAndAlreadyDoneTasksDoNotCreateRoomsUntilEscalated() throws Exception {
+        String path=base+"/"+project+"/tasks";
+        var low=task("Low priority","TODO",null);low.put("priority","LOW");
+        JsonNode created=call(post(path),owner,low,201);
+        assertThat(created.get("warRoom").isNull()).isTrue();
+        assertThat(call(post(path),owner,task("Already done","DONE",null),201).get("warRoom").isNull()).isTrue();
+        JsonNode escalated=call(put(path+"/"+created.get("id").asText()),owner,task("Escalated","TODO",null),200);
+        assertThat(escalated.at("/warRoom/state").asText()).isEqualTo("ACTIVE");
+    }
+
+    @Test void searchesKeywordsDescriptionsAndTypesAcrossProjectsWithoutLeakingWorkspaces() throws Exception {
+        String path=base+"/"+project+"/tasks";
+        var incident=task("Payment gateway","TODO",null);
+        incident.put("description","Urgent checkout latency 100%");incident.put("ticketType","INCIDENT");
+        String id=call(post(path),member,incident,201).get("id").asText();
+        String another=call(post(base),owner,Map.of("name","Support"),201).get("id").asText();
+        var request=task("Access request","TODO",null);request.put("ticketType","SERVICE_REQUEST");
+        call(post(base+"/"+another+"/tasks"),member,request,201);
+        String search="/api/workspaces/"+workspace+"/tickets";
+        assertThat(call(get(search).param("q","checkout urgent"),member,null,200).get("totalElements").asInt()).isEqualTo(1);
+        assertThat(call(get(search).param("q","incident 100%"),owner,null,200).get("content").get(0).get("id").asText()).isEqualTo(id);
+        assertThat(call(get(search).param("q","service request"),member,null,200).get("totalElements").asInt()).isEqualTo(1);
+        assertThat(call(get(search).param("ticketType","INCIDENT").param("projectId",another),member,null,200).get("totalElements").asInt()).isZero();
+        assertThat(call(get(search).param("size","1").param("page","1"),owner,null,200).get("content").size()).isEqualTo(1);
+        call(get(search),outsider,null,404);
+        call(get(search).param("ticketType","UNKNOWN"),owner,null,400);
+        call(get(search).param("q","x".repeat(201)),owner,null,400);
+        String otherWorkspace=call(post("/api/workspaces"),owner,Map.of("name","Other"),201).get("id").asText();
+        assertThat(call(get("/api/workspaces/"+otherWorkspace+"/tickets").param("q","checkout"),owner,null,200).get("totalElements").asInt()).isZero();
+    }
+
+    @Test void tracksProductionQueueCountsAndDeploymentTimestamp() throws Exception {
+        String path=base+"/"+project+"/tasks";
+        var body=task("Release","DONE",null);body.put("ticketType","CHANGE_REQUEST");
+        JsonNode created=call(post(path),owner,body,201);
+        String id=created.get("id").asText(),deployment=path+"/"+id+"/deployment";
+        assertThat(created.get("deploymentState").asText()).isEqualTo("NOT_PLANNED");
+        call(patch(deployment),owner,Map.of("deploymentState","READY_FOR_PRODUCTION"),200);
+        String summary="/api/workspaces/"+workspace+"/deployments/summary";
+        assertThat(call(get(summary),member,null,200).get("readyForProduction").asInt()).isEqualTo(1);
+        JsonNode deployed=call(patch(deployment),owner,Map.of("deploymentState","DEPLOYED"),200);
+        assertThat(deployed.get("deployedAt").isNull()).isFalse();
+        assertThat(call(patch(deployment),owner,Map.of("deploymentState","DEPLOYED"),200).get("deployedAt")).isEqualTo(deployed.get("deployedAt"));
+        JsonNode counts=call(get(summary),owner,null,200);
+        assertThat(counts.get("deployed").asInt()).isEqualTo(1);
+        assertThat(counts.get("readyForProduction").asInt()).isZero();
+        // Legacy PUT clients preserve both type and deployment metadata.
+        JsonNode preserved=call(put(path+"/"+id),member,task("Release notes edited","DONE",null),200);
+        assertThat(preserved.get("ticketType").asText()).isEqualTo("CHANGE_REQUEST");
+        assertThat(preserved.get("deploymentState").asText()).isEqualTo("DEPLOYED");
+        call(get(summary),outsider,null,404);
+        call(patch(deployment),owner,Map.of("deploymentState","NOT_PLANNED"),409);
+    }
+
+    @Test void enforcesDeploymentPermissionsCompletionAndQueueOrder() throws Exception {
+        String path=base+"/"+project+"/tasks";
+        String unfinished=call(post(path),owner,task("Unfinished","TODO",null),201).get("id").asText();
+        call(patch(path+"/"+unfinished+"/deployment"),owner,Map.of("deploymentState","READY_FOR_PRODUCTION"),400);
+        String finished=call(post(path),owner,task("Finished","DONE",null),201).get("id").asText();
+        call(patch(path+"/"+finished+"/deployment"),member,Map.of("deploymentState","READY_FOR_PRODUCTION"),403);
+        call(patch(path+"/"+finished+"/deployment"),owner,Map.of("deploymentState","DEPLOYED"),409);
+        call(patch(path+"/"+finished+"/deployment"),outsider,Map.of("deploymentState","DEPLOYED"),404);
+        var unauthorized=task("Create with deployment","DONE",null);unauthorized.put("deploymentState","READY_FOR_PRODUCTION");
+        call(post(path),member,unauthorized,403);
+    }
+
     private Map<String,Object> task(String title,String status,UUID assignee) {
         Map<String,Object> data=new HashMap<>();
         data.put("title",title); data.put("status",status); data.put("priority","HIGH");

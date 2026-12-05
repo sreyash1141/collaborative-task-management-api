@@ -26,8 +26,44 @@ public class WorkService {
         static ProjectView of(Project p) { return new ProjectView(p.id,p.workspaceId,p.name,p.description,p.createdAt); }
     }
     public record TaskView(UUID id, UUID projectId, String title, String description, WorkTask.Status status,
-            WorkTask.Priority priority, UUID assigneeId, Instant dueAt, Instant createdAt, Instant updatedAt) {
-        static TaskView of(WorkTask t) { return new TaskView(t.id,t.projectId,t.title,t.description,t.status,t.priority,t.assigneeId,t.dueAt,t.createdAt,t.updatedAt); }
+            WorkTask.Priority priority, UUID assigneeId, Instant dueAt, Instant createdAt, Instant updatedAt, WarRoomView warRoom,
+            WorkTask.TicketType ticketType, WorkTask.DeploymentState deploymentState, Instant deployedAt) {
+        static TaskView of(WorkTask t) { return new TaskView(t.id,t.projectId,t.title,t.description,t.status,t.priority,t.assigneeId,t.dueAt,t.createdAt,t.updatedAt,WarRoomView.of(t),t.ticketType,t.deploymentState,t.deployedAt); }
+    }
+    public record WarRoomView(UUID id, String state, String joinUrl, Instant openedAt) {
+        static WarRoomView of(WorkTask task) {
+            if (task.warRoomId == null) return null;
+            String state = task.status == WorkTask.Status.DONE ? "RESOLVED"
+                    : task.priority == WorkTask.Priority.HIGH ? "ACTIVE" : "INACTIVE";
+            return new WarRoomView(task.warRoomId, state,
+                    state.equals("ACTIVE") ? "https://meet.jit.si/OrbitWarRoom-" + task.warRoomId : null,
+                    task.warRoomOpenedAt);
+        }
+    }
+    public List<TaskView> warRooms(Jwt jwt, UUID workspace) {
+        access.requireAccess(jwt, workspace, false, false);
+        return tasks.findActiveWarRooms(workspace, WorkTask.Priority.HIGH, WorkTask.Status.DONE).stream().map(TaskView::of).toList();
+    }
+    public Results<TaskView> search(Jwt jwt, UUID workspace, String q, WorkTask.TicketType type,
+            WorkTask.DeploymentState deployment, UUID projectId, WorkTask.Status status, int page, int size) {
+        access.requireAccess(jwt,workspace,false,false);
+        if(projectId!=null)project(workspace,projectId);
+        return Results.of(tasks.findAll(TicketSearch.inWorkspace(workspace,q,type,deployment,projectId,status),
+                paging(page,size)).map(TaskView::of));
+    }
+    public record DeploymentSummary(long totalTickets,long notPlanned,long readyForProduction,long deployed) {}
+    public DeploymentSummary deploymentSummary(Jwt jwt, UUID workspace) {
+        access.requireAccess(jwt,workspace,false,false);
+        long notPlanned=0,ready=0,deployed=0;
+        for(Object[] row:tasks.deploymentCounts(workspace)) {
+            long count=((Number)row[1]).longValue();
+            switch((WorkTask.DeploymentState)row[0]) {
+                case NOT_PLANNED -> notPlanned=count;
+                case READY_FOR_PRODUCTION -> ready=count;
+                case DEPLOYED -> deployed=count;
+            }
+        }
+        return new DeploymentSummary(notPlanned+ready+deployed,notPlanned,ready,deployed);
     }
     public record Results<T>(List<T> content, int page, int size, long totalElements, int totalPages) {
         static <T> Results<T> of(Page<T> page) {
@@ -60,7 +96,7 @@ public class WorkService {
     }
     public TaskView createTask(Jwt jwt, UUID workspace, UUID project, TaskRequest request) {
         access.requireAccess(jwt,workspace,true,false); project(workspace,project);
-        WorkTask task=new WorkTask(project); apply(task,workspace,request);
+        WorkTask task=new WorkTask(project); apply(task,workspace,request,jwt);
         return TaskView.of(tasks.save(task));
     }
     public TaskView task(Jwt jwt, UUID workspace, UUID project, UUID task) {
@@ -69,7 +105,7 @@ public class WorkService {
     }
     public TaskView updateTask(Jwt jwt, UUID workspace, UUID project, UUID task, TaskRequest request) {
         access.requireAccess(jwt,workspace,true,false); project(workspace,project);
-        WorkTask t=task(project,task); apply(t,workspace,request); return TaskView.of(t);
+        WorkTask t=task(project,task); apply(t,workspace,request,jwt); return TaskView.of(t);
     }
     public void deleteTask(Jwt jwt, UUID workspace, UUID project, UUID task) {
         access.requireAccess(jwt,workspace,true,false); project(workspace,project);
@@ -78,26 +114,43 @@ public class WorkService {
     public Results<TaskView> tasks(Jwt jwt, UUID workspace, UUID project, WorkTask.Status status,
             WorkTask.Priority priority, UUID assignee, String q, int page, int size) {
         access.requireAccess(jwt,workspace,false,false); project(workspace,project);
-        if (q!=null && q.length()>200) throw bad("Search must be at most 200 characters");
-        Page<WorkTask> result=tasks.findAll((root,query,cb)->{
+        Page<WorkTask> result=tasks.findAll(TicketSearch.inWorkspace(workspace,q,null,null,project,status).and((root,query,cb)->{
             List<Predicate> filters=new ArrayList<>();
-            filters.add(cb.equal(root.get("projectId"),project));
-            if(status!=null) filters.add(cb.equal(root.get("status"),status));
             if(priority!=null) filters.add(cb.equal(root.get("priority"),priority));
             if(assignee!=null) filters.add(cb.equal(root.get("assigneeId"),assignee));
-            if(q!=null && !q.isBlank()) {
-                String term=q.strip().toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_");
-                filters.add(cb.like(cb.lower(root.get("title")),"%"+term+"%",'!'));
-            }
             return cb.and(filters.toArray(Predicate[]::new));
-        },paging(page,size));
+        }),paging(page,size));
         return Results.of(result.map(TaskView::of));
     }
-    private void apply(WorkTask t, UUID workspace, TaskRequest r) {
+    private void apply(WorkTask t, UUID workspace, TaskRequest r, Jwt jwt) {
         if(r.assigneeId()!=null && members.findByWorkspaceIdAndUserId(workspace,r.assigneeId()).isEmpty())
             throw bad("Assignee must belong to this workspace");
         t.title=r.title().strip(); t.description=r.description(); t.status=r.status(); t.priority=r.priority();
         t.assigneeId=r.assigneeId(); t.dueAt=r.dueAt(); t.updatedAt=Instant.now();
+        if (r.ticketType()!=null) t.ticketType=r.ticketType();
+        applyDeployment(t,workspace,jwt,r.deploymentState()==null?t.deploymentState:r.deploymentState());
+        if (t.priority == WorkTask.Priority.HIGH && t.status != WorkTask.Status.DONE && t.warRoomId == null) {
+            t.warRoomId = UUID.randomUUID();
+            t.warRoomOpenedAt = Instant.now();
+        }
+    }
+    private void applyDeployment(WorkTask task, UUID workspace, Jwt jwt, WorkTask.DeploymentState next) {
+        if (task.deploymentState != next) {
+            access.requireAccess(jwt,workspace,true,true);
+            if (task.deploymentState == WorkTask.DeploymentState.DEPLOYED)
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"Deployed tickets cannot be moved back");
+            if (next == WorkTask.DeploymentState.DEPLOYED && task.deploymentState != WorkTask.DeploymentState.READY_FOR_PRODUCTION)
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"Move the ticket to Ready for production first");
+        }
+        if (next != WorkTask.DeploymentState.NOT_PLANNED && task.status != WorkTask.Status.DONE)
+            throw bad("Complete the ticket before planning or recording production deployment");
+        if (next == WorkTask.DeploymentState.DEPLOYED && task.deployedAt == null) task.deployedAt=Instant.now();
+        task.deploymentState=next;
+    }
+    public TaskView deployment(Jwt jwt, UUID workspace, UUID projectId, UUID taskId, WorkTask.DeploymentState state) {
+        access.requireAccess(jwt,workspace,true,true); project(workspace,projectId);
+        WorkTask task=task(projectId,taskId); applyDeployment(task,workspace,jwt,state);
+        task.updatedAt=Instant.now(); return TaskView.of(task);
     }
     private Project project(UUID workspace, UUID id) {
         return projects.findByIdAndWorkspaceId(id,workspace).orElseThrow(WorkService::missing);

@@ -1,0 +1,21 @@
+.war-rooms{margin:0 0 28px;padding:22px;border:1px solid #ecabff35;border-radius:13px;background:radial-gradient(ellipse at 95% 0,#bd67ee1d,transparent 60%),linear-gradient(125deg,#27233e,#172b38);box-shadow:inset 0 1px #ffffff0c}
+.war-rooms>header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:18px}
+.war-rooms .eyebrow{display:flex;gap:8px;align-items:center;color:#e5b8ff;font-size:.7rem;letter-spacing:1.6px}
+.war-rooms h2{font-size:1.25rem;margin-top:9px;color:#f3eaff;font-weight:600}
+.war-room-list{display:grid;gap:9px;max-height:330px;overflow:auto}
+.war-room-row{display:flex;align-items:center;gap:13px;padding:13px;background:#101b2b80;border:1px solid #b6adff18;border-radius:9px}
+.war-room-symbol{width:37px;height:37px;display:grid;place-items:center;border-radius:10px;background:#d68aff16;color:#e3b0ff;flex-shrink:0}
+.war-room-info{flex:1;min-width:0}.war-room-info strong{display:block;font-size:.875rem;overflow-wrap:anywhere;color:#f0e9ff;line-height:1.5}
+.war-room-info p{font-size:.75rem;color:#bdafce;margin-top:4px}
+.war-room-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.war-room-actions a{display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;min-height:40px}
+.war-room-actions a:hover{transform:translateY(-1px)}.war-room-actions a:focus-visible{outline:2px solid #c9a1ff;outline-offset:4px}
+.war-room-actions>span{font-size:.75rem;color:#adf4d9}
+.war-room-note{font-size:.75rem;color:#c2b4da;line-height:1.7}
+.war-room-help{font-size:.75rem;color:#b5bfd5;line-height:1.8;margin-top:15px}
+.ticket-war-room{margin-bottom:22px;border:1px solid #c797ff35;border-radius:10px;padding:15px;background:linear-gradient(120deg,#a867dd16,#40bba510)}
+.war-room-title{display:flex;align-items:center;gap:9px;color:#dfc3ff}.war-room-title strong{font-size:.875rem}
+.ticket-war-room p{font-size:.8125rem;color:#b9c4da;line-height:1.8;margin:10px 0 14px}
+.war-room-error{display:flex;align-items:center;gap:15px;padding:14px;margin-bottom:18px;border-radius:9px;background:#dcb76d10;color:#dcc8a4;font-size:.8125rem}
+@media(max-width:700px){.war-rooms{padding:16px}.war-rooms>header{align-items:flex-start;flex-direction:column;gap:8px}.war-room-row{flex-wrap:wrap}.war-room-info{flex-basis:calc(100% - 55px)}.war-room-actions{width:100%;padding-left:50px}.war-room-actions a{font-size:.8125rem}.ticket-war-room .war-room-actions{padding-left:0}.war-room-help{font-size:.75rem}}
+@media(prefers-reduced-motion:reduce){.war-room-actions a:hover{transform:none}}

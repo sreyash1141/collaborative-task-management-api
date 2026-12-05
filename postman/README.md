@@ -11,6 +11,12 @@ No environment file is needed. Protected requests inherit the collection's Beare
 authentication. Login saves `accessToken`; creation requests save the relevant IDs.
 Each request checks the expected HTTP status.
 
+Folder 06b lists shared Jitsi war rooms. Folder 06c exercises keyword/type search,
+production summary counts, and the ready/deployed workflow. Run 06c after completing
+the task in folder 06; the owner token is required to change deployment state.
+Task examples now include ticketType. These requests only record production
+status and never deploy code.
+
 **Register owner (start here)** generates unique owner/teammate emails and resets
 captured IDs and token on every run. To reuse accounts, set `ownerEmail`,
 `memberEmail`, and `memberId` in collection variables, skip both registration

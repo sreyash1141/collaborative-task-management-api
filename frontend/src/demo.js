@@ -1,4 +1,5 @@
 export const statusLabels = {TODO:'To do',IN_PROGRESS:'In progress',DONE:'Complete'};
+import {matchesKeywords} from './ticket-model.js';
 export function demoData() {
   const workspace={id:'demo-workspace',name:'Studio workspace',ownerId:'demo-user'};
   const projects=[
@@ -16,10 +17,11 @@ export function demoData() {
     ['Kick off the project','DONE','MEDIUM','Planning','Align on the vision, scope, and milestones.'],
     ['Gather visual references','DONE','LOW','Research','Find a direction that feels unmistakably ours.']
   ];
-  const tasks=seed.map((s,i)=>({id:'task-'+i,projectId:'launch',title:s[0],status:s[1],priority:s[2],category:s[3],description:s[4],assigneeId:i%3===2?null:'demo-user',dueAt:null,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}));
+  const types=['STORY','STORY','TASK','CHANGE_REQUEST','BUG','INCIDENT','CATALOGUE_TASK','SERVICE_REQUEST'];
+  const tasks=seed.map((s,i)=>({id:'task-'+i,projectId:'launch',title:s[0],status:s[1],priority:s[2],category:s[3],description:s[4],ticketType:types[i],deploymentState:i===6?'READY_FOR_PRODUCTION':i===7?'DEPLOYED':'NOT_PLANNED',deployedAt:i===7?new Date().toISOString():null,assigneeId:i%3===2?null:'demo-user',dueAt:null,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}));
   tasks.push({...tasks[0],id:'product-task',projectId:'product',title:'Audit the onboarding flow'});
   return {workspace,projects,tasks};
 }
 export function filterTasks(tasks,{q='',priority='ALL',assignee='ALL'}={}) {
-  return tasks.filter(t=>t.title.toLowerCase().includes(q.toLowerCase())&&(priority==='ALL'||t.priority===priority)&&(assignee==='ALL'||(assignee==='UNASSIGNED'?!t.assigneeId:t.assigneeId===assignee)));
+  return tasks.filter(t=>matchesKeywords(t,q)&&(priority==='ALL'||t.priority===priority)&&(assignee==='ALL'||(assignee==='UNASSIGNED'?!t.assigneeId:t.assigneeId===assignee)));
 }

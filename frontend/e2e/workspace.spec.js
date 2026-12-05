@@ -52,6 +52,9 @@ test('live sign in uses bearer auth and surfaces failures',async({page})=>{
   else if(path.endsWith('/auth/me')){expect(route.request().headers().authorization).toBe('Bearer test-token');body={id:'real-user',displayName:'Test User',email:'test@example.com'};}
   else if(path==='/api/workspaces')body=[{id:'real-workspace',name:'Real workspace',ownerId:'real-user'}];
   else if(path.endsWith('/members'))body=[{userId:'real-user',role:'OWNER'}];
+  else if(path.endsWith('/war-rooms'))body=[];
+  else if(path.endsWith('/tickets'))body={content:[],totalPages:0,totalElements:0};
+  else if(path.endsWith('/deployments/summary'))body={totalTickets:0,notPlanned:0,readyForProduction:0,deployed:0};
   else if(path.includes('/projects')){status=503;body={detail:'Service temporarily unavailable'};}
   await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
  });

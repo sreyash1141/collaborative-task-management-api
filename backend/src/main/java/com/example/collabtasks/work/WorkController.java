@@ -16,7 +16,8 @@ public class WorkController {
     public WorkController(WorkService service) { this.service=service; }
     public record ProjectRequest(@NotBlank @Size(max=120) String name, @Size(max=10000) String description) {}
     public record TaskRequest(@NotBlank @Size(max=200) String title, @Size(max=10000) String description,
-            @NotNull WorkTask.Status status, @NotNull WorkTask.Priority priority, UUID assigneeId, Instant dueAt) {}
+            @NotNull WorkTask.Status status, @NotNull WorkTask.Priority priority, UUID assigneeId, Instant dueAt,
+            WorkTask.TicketType ticketType, WorkTask.DeploymentState deploymentState) {}
 
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
     public WorkService.ProjectView createProject(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID workspaceId,
