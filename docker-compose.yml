@@ -1,4 +1,31 @@
 services:
+  backend:
+    build: ./backend
+    profiles: ["app"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/collab_tasks
+      DB_USERNAME: collab
+      DB_PASSWORD: collab
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a Base64-encoded random key of at least 32 bytes}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+  frontend:
+    build: ./frontend
+    profiles: ["app"]
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
   postgres:
     image: postgres:16-alpine
     environment:

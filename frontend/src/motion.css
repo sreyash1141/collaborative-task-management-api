@@ -1,0 +1,136 @@
+/* Shared motion stays brief and responds to the user's input, never looping. */
+:root {
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-spring: cubic-bezier(.22, 1, .36, 1);
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 180ms var(--ease-out), color 180ms ease,
+    background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease;
+}
+
+.primary, .secondary, .danger-button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: transform 220ms var(--ease-spring), box-shadow 250ms ease,
+    border-color 200ms ease, background-color 200ms ease;
+}
+
+/* A single glass reflection passes across the surface on hover or keyboard focus. */
+.primary::before, .secondary::before, .danger-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 15%, #ffffff38 48%, transparent 80%);
+  transform: translateX(-140%) skewX(-15deg);
+  opacity: 0;
+}
+
+.primary:not(:disabled):focus-visible,
+.secondary:not(:disabled):focus-visible {
+  box-shadow: 0 0 0 4px #b8f3cf16, 0 8px 26px #0003;
+}
+
+button:not(:disabled):active {
+  transform: translateY(1px) scale(.97);
+  transition-duration: 75ms;
+}
+.primary:not(:disabled):active {
+  box-shadow: inset 0 2px 5px #17422b25, 0 1px 5px #9cebb815;
+}
+
+button > svg:not(.spin) {
+  transition: transform 250ms var(--ease-spring), color 180ms ease;
+}
+.view-tabs button::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--mint);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 220ms var(--ease-out);
+}
+.view-tabs button.selected::after { transform: scaleX(1); }
+.auth-tabs button { transition: background-color 220ms ease, color 220ms ease, box-shadow 220ms ease; }
+.search-box, .filter-group label {
+  transition: border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+}
+.search-box:focus-within, .filter-group label:focus-within {
+  border-color: #b8f3cf50;
+  box-shadow: 0 0 0 3px #b8f3cf08;
+}
+.modal-backdrop { animation: backdrop-reveal 180ms ease-out; }
+.modal {
+  transform-origin: center 45%;
+  animation: dialog-reveal 280ms var(--ease-spring);
+}
+.toast { animation: toast-reveal 280ms var(--ease-out); }
+.kanban, .task-list { animation: view-reveal 240ms var(--ease-out); }
+.progress-track > span { transition: width 500ms var(--ease-out); }
+
+@media (hover: hover) and (pointer: fine) {
+  .primary:not(:disabled):hover {
+    transform: translateY(-2px);
+    box-shadow: inset 0 1px #ffffffb0, 0 6px 24px #9cebb82b, 0 2px 5px #0002;
+  }
+  .secondary:not(:disabled):hover, .danger-button:not(:disabled):hover {
+    transform: translateY(-2px);
+    box-shadow: inset 0 1px #ffffff10, 0 7px 20px #0003;
+  }
+  .primary:not(:disabled):hover::before,
+  .secondary:not(:disabled):hover::before,
+  .danger-button:not(:disabled):hover::before {
+    animation: glass-sweep 650ms var(--ease-out);
+  }
+  .primary:not(:disabled):hover > svg:not(.spin),
+  .add-task:not(:disabled):hover > svg:not(.spin) {
+    transform: rotate(90deg);
+  }
+  .icon:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 3px 10px #0002; }
+  .icon:not(:disabled):hover > svg:not(.spin) { transform: scale(1.1); }
+  .nav-item:not(:disabled):hover > svg { transform: translateX(2px); }
+  .project-nav:hover .project-dot { box-shadow: 0 0 10px #b8f3cf35; }
+  .project-dot { transition: box-shadow 200ms ease; }
+  .task-card:hover { transform: translateY(-3px); }
+  .task-row:hover { transform: translateX(3px); }
+  /* Press feedback wins over hover, including on task cards. */
+  button:not(:disabled):active { transform: translateY(1px) scale(.97); }
+}
+
+.primary:not(:disabled):focus-visible::before,
+.secondary:not(:disabled):focus-visible::before { animation: glass-sweep 650ms var(--ease-out); }
+
+@keyframes glass-sweep {
+  0% { transform: translateX(-140%) skewX(-15deg); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translateX(140%) skewX(-15deg); opacity: 0; }
+}
+@keyframes backdrop-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialog-reveal {
+  from { opacity: 0; transform: translateY(12px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes view-reveal {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes toast-reveal {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  button:not(:disabled):hover, button:not(:disabled):active,
+  button:not(:disabled):hover > svg:not(.spin), .task-row:hover {
+    transform: none !important;
+  }
+}

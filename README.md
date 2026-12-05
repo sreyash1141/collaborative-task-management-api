@@ -1,6 +1,52 @@
 # Collaborative Task Management API
 
-A portfolio-grade Spring Boot backend for teams to organize workspaces, projects, and tasks.
+A full-stack team workspace with a Spring Boot API and Orbit, a polished React frontend.
+
+## Repository layout
+
+- `backend/`: Java 21 API, persistence, Flyway migrations, and integration tests.
+- `frontend/`: React + Vite UI, API client, demo workspace, and browser tests.
+- Root `pom.xml`: Maven aggregator; `mvn verify` still runs backend checks.
+
+## Frontend
+
+For API requests, import [the Postman collection](postman/Orbit.postman_collection.json).
+See [Postman setup and execution order](postman/README.md) for the complete workflow.
+
+Requires Node.js 22.12+ and npm. From the repository root:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. Choose **Explore the demo** to preview the UI without
+a database; demo edits exist only in memory. Sign in or create an account to use
+the backend. Access tokens stay in memory and signing out clears them.
+Reloading the page requires signing in again.
+
+The development server proxies `/api` to http://localhost:8080.
+Production Nginx proxies the same paths to the backend container, keeping browser
+requests on one origin. No wildcard CORS policy is required.
+
+The UI includes workspace/project switching, board and list views, title search,
+priority/assignee filters, task creation/editing/deletion, project management,
+workspace creation/renaming, and team membership/role management.
+Task lists load all API pages so board totals and local filters cover the project.
+Registered users share their ID from workspace settings to join a team.
+
+Frontend checks:
+
+```bash
+npm run build
+npm test
+npx playwright install chromium
+npx playwright test
+```
+
+Browser tests exercise the demo at desktop/mobile sizes and verify API sign-in
+and failure handling using intercepted responses.
 
 ## Planned capabilities
 
@@ -16,8 +62,10 @@ Java 21 · Spring Boot · Spring Data JPA · PostgreSQL · Flyway · Docker
 
 ## Run locally
 
-Prerequisites: Java 21, Maven, and Docker with Compose v2.
+Prerequisites: Java 21, Maven, and Docker with Compose v2 (or an existing PostgreSQL instance).
 
+Set `JWT_SECRET` using the PowerShell command below before invoking Compose,
+including database-only startup: Compose validates variables for all profiles.
 Start PostgreSQL and wait for it to become healthy:
 
 ```bash
@@ -36,7 +84,7 @@ $env:JWT_SECRET = [Convert]::ToBase64String([System.Security.Cryptography.Random
 Keep the same secret across restarts if existing tokens should remain valid.
 
 ```bash
-mvn spring-boot:run
+mvn -f backend/pom.xml spring-boot:run
 ```
 
 Check application and database health at `http://localhost:8080/actuator/health`.
@@ -54,6 +102,12 @@ The bundled database credentials are for local development. Set the variables ab
 
 Run build verification with `mvn verify`. Stop PostgreSQL with `docker compose down`;
 its data stays in the named volume.
+
+To run all three services, set `JWT_SECRET` first, then run
+`docker compose --profile app up --build -d`. The frontend is served at
+http://localhost:3000 and the API at http://localhost:8080. PostgreSQL remains
+available on port 5432. The default Compose command starts only PostgreSQL.
+The full container stack requires Docker; backend tests use H2.
 
 ## Implementation milestones
 
