@@ -1,4 +1,4 @@
-import React, {useState,useEffect} from 'react';
+import React, {useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Layers,LayoutDashboard,Folder,Plus,Search,ChevronDown,ChevronRight,MoreHorizontal,SlidersHorizontal,Check,CheckCircle2,Circle,Clock3,CalendarDays,ArrowUpRight,LogOut,X,Users,Settings2,LayoutGrid,List,Flag,Trash2,Pencil,Loader2,Menu,Orbit,Sparkles,Command,Copy} from 'lucide-react';
 import {request,allPages,setToken} from './api';
@@ -12,12 +12,24 @@ import './styles.css';
 import './motion.css';
 import './theme.css';
 import './ticket-effects.css';
+import Landing from './Landing';
+import {Appearance, Brand, BoardSkeleton, Kanban, Palette, ViewToggle, useAppearance} from './experience';
+import './redesign.css';
 
 const statuses=Object.keys(statusLabels);
 const initials=name=>name?.split(' ').map(n=>n[0]).slice(0,2).join('').toUpperCase()||'U';
 const short=id=>id?.slice(0,8);
 const today=new Intl.DateTimeFormat('en',{month:'long',day:'numeric'}).format(new Date());
 function App(){
+ const appearance=useAppearance();
+ const [palette,setPalette]=useState(false);
+ const [moving,setMoving]=useState(false);
+ const moveLock=useRef(false);
+ const modalTrigger=useRef(null);
+ const [moveError,setMoveError]=useState('');
+ const [syncStatus,setSyncStatus]=useState('idle');
+ const [workspaceView,setWorkspaceView]=useState('work');
+ const [statusFilter,setStatusFilter]=useState('ALL');
  const [session,setSession]=useState(null),[authMode,setAuthMode]=useState('login'),[authError,setAuthError]=useState(''),[authBusy,setAuthBusy]=useState(false);
  const [demo,setDemo]=useState(null),[workspaces,setWorkspaces]=useState([]),[workspaceId,setWorkspaceId]=useState(''),[projects,setProjects]=useState([]),[projectId,setProjectId]=useState(''),[tasks,setTasks]=useState([]),[members,setMembers]=useState([]);
  const [loading,setLoading]=useState(false),[taskLoading,setTaskLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[revision,setRevision]=useState(0);
@@ -26,15 +38,41 @@ function App(){
  const canManage=role==='OWNER'||role==='ADMIN';
  const wsPath='/workspaces/'+workspaceId, projectPath=wsPath+'/projects/'+projectId;
   const [ticketTypeFilter,setTicketTypeFilter]=useState('ALL');
-  const visible=filterTasks(tasks,{q:query,priority,assignee}).filter(t=>ticketTypeFilter==='ALL'||(t.ticketType||'TASK')===ticketTypeFilter),done=tasks.filter(t=>t.status==='DONE').length;
+  const visible=filterTasks(tasks,{q:query,priority,assignee}).filter(t=>(ticketTypeFilter==='ALL'||(t.ticketType||'TASK')===ticketTypeFilter)&&(statusFilter==='ALL'||t.status===statusFilter)),done=tasks.filter(t=>t.status==='DONE').length;
   const refresh=()=>setRevision(r=>r+1);
   useEffect(()=>setTicketTypeFilter('ALL'),[projectId,workspaceId]);
-  const selectTicket=ticket=>{setProjectId(ticket.projectId);open({type:'task',item:ticket});};
+  const selectTicket=ticket=>{setWorkspaceView('work');setProjectId(ticket.projectId);open({type:'task',item:ticket});};
   const demoDeployment=ticket=>setDemo(d=>({...d,tasks:d.tasks.map(t=>t.id===ticket.id?{...t,deploymentState:'DEPLOYED',deployedAt:new Date().toISOString()}:t)}));
- useEffect(()=>{const key=e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.querySelector('input[aria-label="Search all workspace tickets"]')?.focus();}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[]);
- function open(value){setModalError('');setModal(value);}
+ useEffect(()=>{
+  function shortcut(event){
+   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&session&&!modal){
+    event.preventDefault();setPalette(value=>!value);return;
+   }
+   if(!session||modal||palette||event.ctrlKey||event.metaKey||event.altKey||
+      event.target.closest('input,textarea,select,[contenteditable]'))return;
+   if(event.key.toLowerCase()==='n'&&project){event.preventDefault();open({type:'task',status:'TODO'});}
+   if(event.key==='/'){event.preventDefault();document.querySelector('[aria-label="Search all workspace tickets"]')?.focus();}
+  }
+  document.addEventListener('keydown',shortcut);
+  return()=>document.removeEventListener('keydown',shortcut);
+ },[session,modal,palette,project]);
+
+ const modalOpen=Boolean(modal);
+ useEffect(()=>{
+  if(modalOpen)return;
+  const trigger=modalTrigger.current;
+  modalTrigger.current=null;
+  if(trigger?.isConnected)trigger.focus({preventScroll:true});
+ },[modalOpen]);
+ function open(value){
+  if(!modal)modalTrigger.current=document.activeElement;
+  setNotice('');
+  setModalError('');
+  setModal(value);
+ }
  function fail(e){if(e.status===401){setToken('');setSession(null);setAuthError(e.message);}else setError(e.message);}
  function startDemo(){
+  window.scrollTo(0,0);
   const data=demoData();setDemo(data);setSession({id:'demo-user',email:'alex@orbit.demo',displayName:'Alex Morgan'});
   setWorkspaces([data.workspace]);setWorkspaceId(data.workspace.id);setProjectId('launch');setError('');setAuthError('');
  }
@@ -45,7 +83,7 @@ function App(){
    if(authMode==='register')await request('/auth/register',{method:'POST',body:values});
    const result=await request('/auth/login',{method:'POST',body:{email:values.email,password:values.password}});
    setToken(result.accessToken);const user=await request('/auth/me');
-   const list=await request('/workspaces');setSession(user);setWorkspaces(list);setWorkspaceId(list[0]?.id||'');
+   const list=await request('/workspaces');window.scrollTo(0,0);setSession(user);setWorkspaces(list);setWorkspaceId(list[0]?.id||'');
   }catch(e){setToken('');setAuthError(e.message);}finally{setAuthBusy(false);}
  }
  useEffect(()=>{
@@ -62,12 +100,59 @@ function App(){
  },[session,workspaceId,revision,demo]);
  useEffect(()=>{
   if(!session||!workspaceId||!projectId)return;
-  let active=true;setTaskLoading(true);setTasks([]);
+  let active=true;setTaskLoading(true);setTasks([]);setSyncStatus('idle');
   if(demo){setTasks(demo.tasks.filter(t=>t.projectId===projectId));setTaskLoading(false);return;}
-  allPages(projectPath+'/tasks').then(t=>active&&setTasks(t)).catch(e=>active&&fail(e)).finally(()=>active&&setTaskLoading(false));
-  return()=>{active=false};
+  let refreshing=false;
+  async function load(initial=false){
+   if(refreshing||!active||(!initial&&(document.hidden||moveLock.current)))return;
+   refreshing=true;
+   try{
+    const tickets=await allPages(projectPath+'/tasks');
+    if(active&&(initial||!moveLock.current)){setTasks(tickets);setSyncStatus('synced');}
+   }catch(error){
+    if(active){
+     setSyncStatus('retrying');
+     if(initial||error.status===401||error.status===404)fail(error);
+     if(error.status===404)setTasks([]);
+    }
+   }finally{refreshing=false;if(active&&initial)setTaskLoading(false);}
+  }
+  load(true);
+  const timer=setInterval(()=>load(),15000);
+  const onVisible=()=>{if(!document.hidden)load();};
+  document.addEventListener('visibilitychange',onVisible);
+  return()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
  },[session,workspaceId,projectId,revision,demo]);
  useEffect(()=>{if(notice){const timeout=setTimeout(()=>setNotice(''),3500);return()=>clearTimeout(timeout);}},[notice]);
+ async function moveTicket(ticket,status){
+  if(moveLock.current||ticket.status===status)return;
+  if(status!=='DONE'&&ticket.deploymentState&&ticket.deploymentState!=='NOT_PLANNED'){
+   setMoveError(ticket.deploymentState==='DEPLOYED'?'Deployed tickets stay Complete.':'Remove the ticket from the production queue before moving it out of Complete.');
+   return;
+  }
+  moveLock.current=true;
+  setMoving(true);
+  setMoveError('');
+  try{
+   if(isDemo)setDemo(data=>({...data,tasks:data.tasks.map(item=>item.id===ticket.id?{...item,status}:item)}));
+   else{
+    const path=wsPath+'/projects/'+ticket.projectId+'/tasks/'+ticket.id;
+    const latest=await request(path);
+    if(latest.status!==ticket.status)throw new Error('This ticket changed. Review its current status and try again.');
+    const {title,description,priority,assigneeId,dueAt,ticketType}=latest;
+    const updated=await request(path,{method:'PUT',body:{title,description,priority,assigneeId,dueAt,ticketType,status}});
+    setTasks(items=>items.map(item=>item.id===updated.id?updated:item));
+   }
+   setNotice('Moved to '+statusLabels[status]);
+  }catch(error){
+   if(error.status===401)fail(error);
+   else setMoveError(error.message);
+  }finally{
+   moveLock.current=false;
+   setMoving(false);
+   if(!isDemo)refresh();
+  }
+ }
  async function save(e){
   e.preventDefault();const values=Object.fromEntries(new FormData(e.currentTarget));setSaving(true);setModalError('');
   try{
@@ -123,35 +208,50 @@ function App(){
   <h3>{task.title}</h3><p>{task.description||'Add a little context for your team.'}</p>
   <div className="card-bottom"><span className={'priority '+task.priority.toLowerCase()}><Flag size={12}/>{task.priority.toLowerCase()}</span><span className="card-people">{task.dueAt&&<span className="due"><CalendarDays size={12}/>{new Date(task.dueAt).toLocaleDateString('en',{month:'short',day:'numeric'})}</span>}<Avatar id={task.assigneeId}/></span></div>
  </button>}
- if(!session)return <div className="auth-page"><div className="ambient"/><header className="auth-header"><div className="brand"><span className="brand-icon"><Orbit size={24}/></span>orbit<span className="brand-period">.</span></div><span>Less noise. More momentum.</span></header>
-  <main className="auth-layout"><section className="auth-story"><span className="eyebrow"><span/> A SPACE FOR YOUR BEST WORK</span><h1>Great things.<br/>Better together<span>.</span></h1><p>Bring your people, projects, and priorities into one beautifully calm workspace.</p><div className="auth-orbit"><div className="orbit-ring"/><div className="orbit-center"><Orbit size={64}/></div><div className="floating-note note-one"><CheckCircle2 size={20}/> A little more clarity.</div><div className="floating-note note-two"><Layers size={20}/> A lot more possibility.</div></div><small>BUILT FOR FOCUS. DESIGNED FOR FLOW.</small></section>
-  <section className="auth-panel"><span className="panel-icon"><Sparkles size={24}/></span><h2>{authMode==='login'?'Welcome to your orbit.':'Make room for great work.'}</h2><p>{authMode==='login'?'Sign in and pick up where you left off.':'Create your account. Build something together.'}</p><div className="auth-tabs"><button className={authMode==='login'?'active':''} onClick={()=>{setAuthMode('login');setAuthError('')}}>Sign in</button><button className={authMode==='register'?'active':''} onClick={()=>{setAuthMode('register');setAuthError('')}}>Create account</button></div><form onSubmit={authenticate}>{authMode==='register'&&<label>Your name<input name="displayName" required maxLength={120} autoComplete="name" placeholder="Alex Morgan"/></label>}<label>Email address<input name="email" type="email" required maxLength={255} autoComplete="email" placeholder="you@company.com"/></label><label>Password<input name="password" type="password" required minLength={authMode==='register'?12:1} maxLength={128} autoComplete={authMode==='register'?'new-password':'current-password'} placeholder={authMode==='register'?'At least 12 characters':'Enter your password'}/></label>{authError&&<div role="alert" className="error">{authError}</div>}<button className="primary wide" disabled={authBusy}>{authBusy?<Loader2 className="spin" size={18}/>:authMode==='login'?'Sign in to Orbit':'Create your account'}</button></form><div className="divider"><span>just looking around?</span></div><button className="secondary wide" onClick={startDemo}><LayoutDashboard size={17}/> Explore the demo</button><p className="auth-footnote">Demo changes stay in this session.<br/>Your real workspace connects to the team API.</p></section></main><footer className="auth-footer">ORBIT / WORK, IN HARMONY <span>Your next great idea starts here.</span></footer></div>;
+ if(!session)return <Landing appearance={appearance} onExplore={startDemo} auth={<section className="auth-panel" aria-label="Workspace account">
+ <h2>{authMode==='login'?'Sign in':'Create an account'}</h2>
+ <div className="auth-tabs"><button className={authMode==='login'?'active':''} onClick={()=>{setAuthMode('login');setAuthError('')}}>Sign in</button><button className={authMode==='register'?'active':''} onClick={()=>{setAuthMode('register');setAuthError('')}}>Create account</button></div><form onSubmit={authenticate}>{authMode==='register'&&<label>Your name<input name="displayName" required maxLength={120} autoComplete="name" placeholder="Alex Morgan"/></label>}<label>Email address<input name="email" type="email" required maxLength={255} autoComplete="email" placeholder="you@company.com"/></label><label>Password<input name="password" type="password" required minLength={authMode==='register'?12:1} maxLength={128} autoComplete={authMode==='register'?'new-password':'current-password'} placeholder={authMode==='register'?'At least 12 characters':'Enter your password'}/></label>{authError&&<div role="alert" className="error">{authError}</div>}<button className="primary wide" disabled={authBusy}>{authBusy?<Loader2 className="spin" size={18}/>:authMode==='login'?'Sign in to Orbit':'Create your account'}</button></form>
+ </section>}/>;
+ const focusSearch=()=>document.querySelector('[aria-label="Search all workspace tickets"]')?.focus();
+ const commands=[
+  {label:'Search workspace tickets',shortcut:'/',run:focusSearch},
+  ...(project?[{label:'Create a ticket',shortcut:'N',run:()=>open({type:'task',status:'TODO'})}]:[]),
+  ...['board','list'].map(next=>({label:'Switch to '+next+' view',run:()=>{setWorkspaceView('work');setView(next);}})),
+  {label:'Open delivery and War Rooms',run:()=>setWorkspaceView('operations')},
+  ...projects.map(item=>({label:'Open project: '+item.name,run:()=>{setProjectId(item.id);setWorkspaceView('work');}})),
+  ...['light','dark','system'].map(theme=>({label:'Use '+theme+' theme',run:()=>appearance.setTheme(theme)}))
+ ];
  return <div className="app-shell">
- <aside className={'sidebar '+(mobile?'mobile-open':'')}><div className="brand"><span className="brand-icon"><Orbit size={25}/></span>orbit<span className="brand-period">.</span><button className="icon mobile-close" aria-label="Close navigation" onClick={()=>setMobile(false)}><X size={20}/></button></div>
+ <aside id="workspace-navigation" aria-label="Workspace navigation" className={'sidebar '+(mobile?'mobile-open':'')}><div className="brand"><Brand/><button className="icon mobile-close" aria-label="Close navigation" onClick={()=>setMobile(false)}><X size={20}/></button></div>
  <div className="workspace-switch"><span className="workspace-avatar">{initials(workspace?.name||'Workspace')}</span><label className="sr-only" htmlFor="workspace-switch">Workspace</label><select id="workspace-switch" value={workspaceId} onChange={e=>{setWorkspaceId(e.target.value);setProjectId('');setMobile(false)}}>{!workspaces.length&&<option value="">Create a workspace</option>}{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select><ChevronDown size={14}/></div>
- <button className="nav-item overview" onClick={()=>{setView('board');setQuery('');setPriority('ALL');setAssignee('ALL');setTicketTypeFilter('ALL');setMobile(false)}}><LayoutDashboard size={18}/> Project overview</button>
+ <button className="nav-item overview" onClick={()=>{setWorkspaceView('work');setView('board');setQuery('');setPriority('ALL');setAssignee('ALL');setTicketTypeFilter('ALL');setMobile(false)}}><LayoutDashboard size={18}/> Project overview</button>
+ <button className={'nav-item'+(workspaceView==='operations'?' active':'')} onClick={()=>{setWorkspaceView('operations');setMobile(false);}}><Layers size={18}/> Delivery &amp; War Rooms</button>
  <div className="nav-heading">WORKSPACE<button className="icon" aria-label="Create workspace" onClick={()=>open({type:'workspace'})}><Plus size={15}/></button></div>
  <button className="nav-item" disabled={!workspaceId} onClick={()=>open({type:'members'})}><Users size={18}/> Team members<span className="nav-count">{members.length}</span></button>
  <div className="nav-heading">YOUR PROJECTS{canManage&&<button className="icon" aria-label="Create project" onClick={()=>open({type:'project'})}><Plus size={16}/></button>}</div>
- <nav aria-label="Projects">{projects.map((p,i)=><button key={p.id} className={'nav-item project-nav '+(p.id===projectId?'active':'')} onClick={()=>{setProjectId(p.id);setQuery('');setMobile(false)}}><span className={'project-dot dot-'+i%3}/>{p.name}{p.id===projectId&&<ChevronRight size={15}/>}</button>)}</nav>
+ <nav aria-label="Projects">{projects.map((p,i)=><button key={p.id} className={'nav-item project-nav '+(p.id===projectId?'active':'')} onClick={()=>{setProjectId(p.id);setWorkspaceView('work');setQuery('');setMobile(false)}}><span className={'project-dot dot-'+i%3}/>{p.name}{p.id===projectId&&<ChevronRight size={15}/>}</button>)}</nav>
  {!projects.length&&!loading&&<p className="sidebar-empty">Your next big idea<br/>starts with a project.</p>}
- <div className="sidebar-bottom"><div className="focus-card"><span className="focus-symbol"><Sparkles size={20}/></span><h4>A little space to focus.</h4><p>One team. A shared direction.<br/>Make something that matters.</p><span className="focus-line"/></div>
+ <div className="sidebar-bottom">
  <button className="nav-item" disabled={!workspaceId} onClick={()=>open({type:'rename'})}><Settings2 size={17}/> Workspace settings</button>
  <div className="user-profile"><Avatar id={session.id}/><div><strong>{session.displayName}</strong><small>{isDemo?'Demo workspace':role?.toLowerCase()||'Your account'}</small></div><button className="icon" aria-label="Sign out" onClick={signOut}><LogOut size={17}/></button></div></div></aside>
- <div className="main-area"><header className="topbar"><div className="breadcrumb"><button className="icon mobile-toggle" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={13}/><strong>{project?.name||'Overview'}</strong></div><div className="topbar-right">{isDemo?<span className="demo-badge"><span/>Demo mode</span>:<span className="live-badge">Team workspace</span>}<span className="topbar-divider"/><span className="date">{today}</span><Avatar id={session.id}/></div></header>
- <main className="content">{isDemo&&<div className="demo-strip"><Sparkles size={14}/><span>You’re exploring a demo. Make yourself at home — changes are temporary.</span><button onClick={signOut}>Use my account</button></div>}
- <section className="project-heading"><div><div className="eyebrow">YOUR TEAM, IN SYNC</div><h1>{project?.name||'A fresh start'}<span className="heading-dot">.</span></h1><p>{project?.description||'A little clarity. A shared direction. Your best work starts here.'}</p></div><div className="heading-actions">{project&&canManage&&<button className="icon framed" aria-label="Edit project" onClick={()=>open({type:'project',item:project})}><Pencil size={17}/></button>}{project?<button className="primary" onClick={()=>open({type:'task',status:'TODO'})}><Plus size={17}/> New task</button>:canManage?<button className="primary" onClick={()=>open({type:'project'})}><Plus size={17}/> New project</button>:!workspaceId?<button className="primary" onClick={()=>open({type:'workspace'})}><Plus size={17}/> Create workspace</button>:null}</div></section>
+ <div className="main-area"><header className="topbar"><div className="breadcrumb"><button className="icon mobile-toggle" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobile} onClick={()=>setMobile(true)}><Menu size={20}/></button><span>Workspace</span><ChevronRight size={13}/><strong>{project?.name||'Overview'}</strong></div><div className="topbar-right"><button className="command-trigger secondary" onClick={()=>setPalette(true)} aria-label="Open command palette"><Command size={15}/><span>Commands</span><kbd>Ctrl K</kbd></button><Appearance {...appearance}/>{isDemo?<span className="demo-badge"><span/>Demo mode</span>:<span className="live-badge">Team workspace</span>}<span className="topbar-divider"/><span className="date">{today}</span><Avatar id={session.id}/></div></header>
+ <main className="content" id="workspace-content">{isDemo&&<div className="demo-strip"><Sparkles size={14}/><span>You’re exploring a demo. Make yourself at home — changes are temporary.</span><button onClick={signOut}>Use my account</button></div>}
+ <section className="project-heading"><div><div className="eyebrow">{workspace?.name||'Workspace'}</div><h1>{workspaceView==='operations'?'Delivery & War Rooms':project?.name||'A fresh start'}<span className="heading-dot">.</span></h1><p>{workspaceView==='operations'?'Review production readiness and active incident calls.':project?.description||'Select or create a project to manage tickets.'}</p></div><div className="heading-actions">{project&&canManage&&<button className="icon framed" aria-label="Edit project" onClick={()=>open({type:'project',item:project})}><Pencil size={17}/></button>}{project?<button className="primary" onClick={()=>open({type:'task',status:'TODO'})}><Plus size={17}/> New task</button>:canManage?<button className="primary" onClick={()=>open({type:'project'})}><Plus size={17}/> New project</button>:!workspaceId?<button className="primary" onClick={()=>open({type:'workspace'})}><Plus size={17}/> Create workspace</button>:null}</div></section>
  {error&&<div role="alert" className="error page-error">{error}<button onClick={()=>{setError('');refresh()}}>Try again</button></div>}
  <TicketSearch key={'search-'+workspaceId} workspaceId={workspaceId} revision={revision} demo={demo} onSelect={selectTicket} onError={fail}/>
-  <DeploymentPanel key={'deployment-'+workspaceId} workspaceId={workspaceId} revision={revision} demo={demo} canManage={canManage} onSelect={selectTicket} onChanged={refresh} onError={fail} onDemoChange={demoDeployment}/><WarRooms workspaceId={workspaceId} revision={revision} demo={demo} onError={fail}/>
+ {workspaceView==='operations'?<div className="view-enter">  <DeploymentPanel key={'deployment-'+workspaceId} workspaceId={workspaceId} revision={revision} demo={demo} canManage={canManage} onSelect={selectTicket} onChanged={refresh} onError={fail} onDemoChange={demoDeployment}/><WarRooms workspaceId={workspaceId} revision={revision} demo={demo} onError={fail} showEmpty={workspaceView==='operations'}/></div>:<div className="view-enter" key={projectId}>
+ {moveError&&<div role="alert" className="error page-error">{moveError}<button onClick={()=>setMoveError('')}>Dismiss</button></div>}
+
 <section className="stats" aria-label="Project summary">{[[Layers,'Total tasks',tasks.length,'Everything in one place','mint'],[Clock3,'In progress',tasks.filter(t=>t.status==='IN_PROGRESS').length,'Good things take shape','amber'],[CheckCircle2,'Completed',done,'A little closer to the goal','green']].map(([Icon,label,value,caption,color])=><div className="stat" key={label}><span className={'stat-icon '+color}><Icon size={20}/></span><div><span className="stat-label">{label}</span><strong>{taskLoading?'—':String(value).padStart(2,'0')}</strong><small>{caption}</small></div></div>)}<div className="stat progress-stat"><div className="progress-top"><span>Project momentum</span><strong>{tasks.length?Math.round(done/tasks.length*100):0}<small>%</small></strong></div><div className="progress-track"><span style={{width:(tasks.length?done/tasks.length*100:0)+'%'}}/></div><small>{done?'Every finish is a new beginning.':'Great work starts with a first step.'}</small></div></section>
- <section className="work-surface"><div className="surface-header"><div className="view-tabs"><button className={view==='board'?'selected':''} onClick={()=>setView('board')}><LayoutGrid size={16}/> Board</button><button className={view==='list'?'selected':''} onClick={()=>setView('list')}><List size={17}/> List</button></div><div className="team-preview"><span>Made for teamwork</span><Avatar id={session.id}/><button className="icon" aria-label="View team" onClick={()=>open({type:'members'})}><Plus size={15}/></button></div></div>
- <div className="toolbar"><div className="search-box"><Search size={17}/><input aria-label="Search tasks" placeholder="Search tasks…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="icon" aria-label="Clear search" onClick={()=>setQuery('')}><X size={14}/></button>}<span className="search-key"><Command size={10}/> K</span></div><div className="filter-group"><label className="ticket-type-filter"><select aria-label="Filter project ticket type" value={ticketTypeFilter} onChange={e=>setTicketTypeFilter(e.target.value)}><option value="ALL">All types</option>{Object.entries(ticketTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label><Flag size={14}/><select aria-label="Filter priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="ALL">All priorities</option>{['HIGH','MEDIUM','LOW'].map(p=><option key={p} value={p}>{p[0]+p.slice(1).toLowerCase()}</option>)}</select></label><label><Users size={15}/><select aria-label="Filter assignee" value={assignee} onChange={e=>setAssignee(e.target.value)}><option value="ALL">Everyone</option><option value={session.id}>Assigned to me</option><option value="UNASSIGNED">Unassigned</option></select></label>{(query||priority!=='ALL'||assignee!=='ALL'||ticketTypeFilter!=='ALL')&&<button className="text-button" onClick={()=>{setQuery('');setPriority('ALL');setAssignee('ALL');setTicketTypeFilter('ALL')}}>Reset</button>}</div></div>
- {loading||taskLoading?<div className="empty-state"><Loader2 className="spin" size={28}/><h3>Gathering your workspace…</h3></div>:!project?<div className="empty-state"><Folder size={34}/><h2>{workspaceId?'Make space for your next idea.':'Welcome to your orbit.'}</h2><p>{canManage?'Create your first project to start organizing work.':workspaceId?'Ask your workspace owner to create a project.':'Create a workspace and bring your team together.'}</p><button className="secondary" onClick={()=>open({type:workspaceId?'project':'workspace'})} disabled={!!workspaceId&&!canManage}><Plus size={16}/>{workspaceId?'Create project':'Create workspace'}</button></div>:view==='board'?<div className="kanban">{statuses.map((status,i)=><section className={'column column-'+i} key={status}><div className="column-title"><div>{i===0?<Circle size={15}/>:i===1?<Clock3 size={15}/>:<CheckCircle2 size={15}/>}<h2>{statusLabels[status]}</h2><span>{visible.filter(t=>t.status===status).length}</span></div><button className="icon" aria-label={'Add task to '+statusLabels[status]} onClick={()=>open({type:'task',status})}><Plus size={17}/></button></div><div className="column-cards">{visible.filter(t=>t.status===status).map(t=><TaskCard key={t.id} task={t}/>)}{!visible.filter(t=>t.status===status).length&&<div className="column-empty">{tasks.length?'Nothing here just yet.':'A clean slate. A fresh start.'}</div>}<button className="add-task" onClick={()=>open({type:'task',status})}><Plus size={16}/> Add task</button></div></section>)}</div>:<div className="task-list">{visible.length?visible.map(t=><button key={t.id} className={"task-row " + (modal?.type === "task" && modal.item?.id === t.id ? "ticket-selected" : "")} onClick={()=>open({type:'task',item:t})}><span className={'task-status '+t.status}>{t.status==='DONE'?<CheckCircle2 size={18}/>:<Circle size={18}/>}</span><span className="task-row-title">{t.title}<small>{statusLabels[t.status]}</small></span><span className={'priority '+t.priority.toLowerCase()}>{t.priority.toLowerCase()}</span><Avatar id={t.assigneeId}/></button>):<div className="empty-state"><Search size={25}/><h3>No tasks match these filters.</h3></div>}</div>}
- </section><footer className="board-footer"><span><span className="footer-dot"/> A calmer space for your best work.</span><span>ORBIT / WORK, IN HARMONY</span></footer></main></div>
- {notice&&<div className="toast" role="status"><CheckCircle2 size={18}/>{notice}</div>}
- {modal&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!saving)setModal(null)}}><section className={"modal " + (modal.type === "task" && modal.item ? "ticket-reveal" : "")} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={e=>{if(e.key==='Escape'&&!saving)setModal(null);if(e.key==='Tab'){const fields=[...e.currentTarget.querySelectorAll('button:not(:disabled),input,select,textarea')];const first=fields[0],last=fields.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}>
- <header><div><span className="eyebrow">YOUR WORKSPACE</span><h2 id="modal-title">{modal.type==='task'?(modal.item?'Task details':'A new possibility'):modal.type==='project'?(modal.item?'Project settings':'Create a project'):modal.type==='workspace'?'Create a workspace':modal.type==='members'?'Your team':modal.type==='member'?'Add a teammate':modal.type==='delete'?'Make it official?':'Workspace settings'}</h2></div><button autoFocus className="icon" aria-label="Close dialog" disabled={saving} onClick={()=>setModal(null)}><X size={21}/></button></header>
+ <section className="work-surface"><div className="surface-header"><ViewToggle view={view} onChange={setView}/><div className="team-preview"><span>{isDemo?'Sandbox':syncStatus==='synced'?'Synced':syncStatus==='retrying'?'Reconnecting':'Workspace'}</span><Avatar id={session.id}/><button className="icon" aria-label="View team" onClick={()=>open({type:'members'})}><Plus size={15}/></button></div></div>
+ <div className="toolbar"><div className="search-box"><Search size={17}/><input aria-label="Search tasks" placeholder="Search tasks…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="icon" aria-label="Clear search" onClick={()=>setQuery('')}><X size={14}/></button>}</div><div className="filter-group"><label><select aria-label="Filter task status" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)}><option value="ALL">All statuses</option>{statuses.map(status=><option key={status} value={status}>{statusLabels[status]}</option>)}</select></label><label className="ticket-type-filter"><select aria-label="Filter project ticket type" value={ticketTypeFilter} onChange={e=>setTicketTypeFilter(e.target.value)}><option value="ALL">All types</option>{Object.entries(ticketTypes).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label><Flag size={14}/><select aria-label="Filter priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="ALL">All priorities</option>{['HIGH','MEDIUM','LOW'].map(p=><option key={p} value={p}>{p[0]+p.slice(1).toLowerCase()}</option>)}</select></label><label><Users size={15}/><select aria-label="Filter assignee" value={assignee} onChange={e=>setAssignee(e.target.value)}><option value="ALL">Everyone</option><option value={session.id}>Assigned to me</option><option value="UNASSIGNED">Unassigned</option></select></label>{(query||priority!=='ALL'||assignee!=='ALL'||ticketTypeFilter!=='ALL'||statusFilter!=='ALL')&&<button className="text-button" onClick={()=>{setQuery('');setPriority('ALL');setAssignee('ALL');setTicketTypeFilter('ALL');setStatusFilter('ALL')}}>Reset</button>}</div></div>
+ {loading||taskLoading?<BoardSkeleton/>:!project?<div className="empty-state"><Folder size={34}/><h2>{workspaceId?'Make space for your next idea.':'Welcome to your orbit.'}</h2><p>{canManage?'Create your first project to start organizing work.':workspaceId?'Ask your workspace owner to create a project.':'Create a workspace and bring your team together.'}</p><button className="secondary" onClick={()=>open({type:workspaceId?'project':'workspace'})} disabled={!!workspaceId&&!canManage}><Plus size={16}/>{workspaceId?'Create project':'Create workspace'}</button></div>:view==='board'?<Kanban tickets={visible} busy={moving} onMove={moveTicket} onAdd={status=>open({type:'task',status})} renderTicket={ticket=><TaskCard task={ticket}/>}/>:<div className="task-list">{visible.length?visible.map(t=><button key={t.id} className={"task-row " + (modal?.type === "task" && modal.item?.id === t.id ? "ticket-selected" : "")} onClick={()=>open({type:'task',item:t})}><span className={'task-status '+t.status}>{t.status==='DONE'?<CheckCircle2 size={18}/>:<Circle size={18}/>}</span><span className="task-row-title">{t.title}<small>{statusLabels[t.status]}</small></span><span className={'priority '+t.priority.toLowerCase()}>{t.priority.toLowerCase()}</span><Avatar id={t.assigneeId}/></button>):<div className="empty-state"><Search size={25}/><h3>No tasks match these filters.</h3></div>}</div>}
+ </section>
+ <div className="project-operations">  <DeploymentPanel key={'deployment-'+workspaceId} workspaceId={workspaceId} revision={revision} demo={demo} canManage={canManage} onSelect={selectTicket} onChanged={refresh} onError={fail} onDemoChange={demoDeployment}/><WarRooms workspaceId={workspaceId} revision={revision} demo={demo} onError={fail}/></div></div>}</main></div>
+ {palette&&<Palette actions={commands} onClose={()=>setPalette(false)}/>}
+ {notice&&<div className="toast" role="status"><CheckCircle2 size={18}/>{notice}<button className="icon" aria-label="Dismiss notification" onClick={()=>setNotice('')}><X size={16}/></button></div>}
+ {modal&&<div className={'modal-backdrop'+(modal.type==='task'?' task-detail-backdrop':'')} onMouseDown={e=>{if(e.target===e.currentTarget&&!saving)setModal(null)}}><section className={'modal'+(modal.type==='task'?' task-detail':'')+(modal.type==='task'&&modal.item?' ticket-reveal':'')} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={e=>{if(e.key==='Escape'&&!saving)setModal(null);if(e.key==='Tab'){const fields=[...e.currentTarget.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')];const first=fields[0],last=fields.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}}>
+ <header><div><span className="eyebrow">YOUR WORKSPACE</span><h2 id="modal-title">{modal.type==='task'?(modal.item?'Task details':'New ticket'):modal.type==='project'?(modal.item?'Project settings':'Create a project'):modal.type==='workspace'?'Create a workspace':modal.type==='members'?'Your team':modal.type==='member'?'Add a teammate':modal.type==='delete'?'Confirm deletion':'Workspace settings'}</h2></div><button autoFocus className="icon" aria-label="Close dialog" disabled={saving} onClick={()=>setModal(null)}><X size={21}/></button></header>
  {modalError&&<div className="error" role="alert">{modalError}</div>}
  {modal.type==='members'?<div className="members-panel"><p>Good work happens together.</p>{members.map(m=><div className="member-row" key={m.userId}><Avatar id={m.userId}/><div><strong>{person(m.userId)}</strong><small>{m.userId}</small></div>{role==='OWNER'&&m.role!=='OWNER'&&!isDemo?<select aria-label={'Role for '+person(m.userId)} disabled={saving} value={m.role} onChange={e=>changeMember(m,e.target.value)}><option>ADMIN</option><option>MEMBER</option></select>:<span className="role-tag">{m.role}</span>}{m.role!=='OWNER'&&(role==='OWNER'||role==='ADMIN'&&m.role==='MEMBER')&&!isDemo&&<button className="icon danger" aria-label={'Remove '+person(m.userId)} onClick={()=>{if(window.confirm('Remove this member? Their assignments will be cleared.'))changeMember(m,null)}}><Trash2 size={16}/></button>}</div>)}{canManage&&!isDemo&&<button className="primary wide" onClick={()=>open({type:'member'})}><Plus size={17}/> Add teammate</button>}{isDemo&&<p className="muted">Team management is available in your connected workspace.</p>}</div>
  :modal.type==='delete'?<><p className="delete-copy">{modal.target==='project'?'This permanently deletes this project and every task inside it.':'This permanently deletes this task.'}</p><div className="modal-actions"><button className="secondary" disabled={saving} onClick={()=>setModal(null)}>Keep it</button><button className="danger-button" disabled={saving} onClick={remove}>{saving?'Deleting…':'Delete '+modal.target}</button></div></>

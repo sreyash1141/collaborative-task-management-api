@@ -25,7 +25,7 @@ export function TicketWarRoom({task,isDemo}) {
     :<p>Join is hidden while this ticket is resolved or below HIGH priority. Existing calls must be ended in Jitsi.</p>}
   </section>;
 }
-export default function WarRooms({workspaceId,revision,demo,onError}) {
+export default function WarRooms({workspaceId,revision,demo,onError,showEmpty=false}) {
   const [rooms,setRooms]=useState([]),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const errorHandler=useRef(onError);errorHandler.current=onError;
   useEffect(()=>{
@@ -41,10 +41,10 @@ export default function WarRooms({workspaceId,revision,demo,onError}) {
   },[workspaceId,revision,demo,retry]);
   const display=demo?demo.tasks.filter(t=>t.priority==='HIGH'&&t.status!=='DONE'&&demo.projects.some(p=>p.id===t.projectId&&p.workspaceId===workspaceId)):rooms;
   if(error)return <div className="war-room-error" role="status">{error}<button type="button" className="text-button" onClick={()=>setRetry(n=>n+1)}><RefreshCw size={14}/> Retry</button></div>;
-  if(!display.length) return null;
+  if(!display.length&&!showEmpty) return null;
   return <section className="war-rooms" aria-label="Active war rooms">
     <header><div><span className="eyebrow"><Radio size={13}/> HIGH PRIORITY / TEAM RESPONSE</span><h2>{display.length} active war {display.length===1?'room':'rooms'}</h2></div><span className="war-room-note">{demo?'Demo preview':'Across your workspace · refreshes every 10s'}</span></header>
     <div className="war-room-list">{display.map(task=><article className="war-room-row" key={task.id}><span className="war-room-symbol"><Video size={19}/></span><div className="war-room-info"><strong>{task.title}</strong><p>HIGH priority · {task.status==='TODO'?'To do':'In progress'}</p></div>{demo?<span className="war-room-note">Preview only</span>:<JoinRoom room={task.warRoom}/>}</article>)}</div>
-    <p className="war-room-help">No paid integration. Opens Jitsi in a new tab; the host signs in to start. Keep links within your team and use Jitsi’s lobby or room password.</p>
+    <p className="war-room-help">{display.length?'Calls open in Jitsi. The first host signs in to start.':'War Rooms appear here when a high-priority ticket is open.'}</p>
   </section>;
 }

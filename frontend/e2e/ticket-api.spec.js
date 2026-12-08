@@ -28,6 +28,7 @@ test('live search forwards keywords and members cannot change production status'
  await expect(panel).toContainText('Reset customer password');
  await expect(panel.getByRole('button',{name:'Mark deployed',exact:true})).toHaveCount(0);
  await page.keyboard.press('Control+k');
+ await page.getByRole('dialog',{name:'Command palette'}).getByRole('button',{name:/Search workspace tickets/}).click();
  await expect(page.getByRole('combobox',{name:'Search all workspace tickets'})).toBeFocused();
  await page.getByRole('combobox',{name:'Search all workspace tickets'}).fill('password reset');
  await page.getByRole('option').filter({hasText:'Reset customer password'}).click();
