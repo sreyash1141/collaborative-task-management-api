@@ -5,9 +5,16 @@ test('landing sandbox responds to drag, list selection, reset and theme changes'
   page.on('request', request=>{if(new URL(request.url()).pathname.startsWith('/api/'))apiRequests.push(request.url());});
   await page.goto('/');
   const sandbox=page.getByRole('region',{name:'Interactive sandbox'});
-  await sandbox.locator('.board-ticket').filter({hasText:'Draft the release notes'})
-    .dragTo(sandbox.getByRole('region',{name:'In progress column'}).locator('.column-title'));
-  await expect(sandbox.getByRole('region',{name:'In progress column'})).toContainText('Draft the release notes');
+  const ticket=sandbox.locator('.board-ticket').filter({hasText:'Draft the release notes'});
+  const destination=sandbox.getByRole('region',{name:'In progress column'});
+  await ticket.hover({position:{x:20,y:20}});
+  await page.mouse.down();
+  await destination.locator('.column-title').hover({position:{x:20,y:15}});
+  // A second pointer move delivers dragover even when the first starts the native drag.
+  await destination.locator('.column-title').hover({position:{x:24,y:15}});
+  await expect(destination).toHaveClass(/drop-target/);
+  await page.mouse.up();
+  await expect(destination).toContainText('Draft the release notes');
   await sandbox.getByRole('button',{name:'List',exact:true}).click();
   await sandbox.getByRole('combobox',{name:'Move Draft the release notes'}).selectOption('DONE');
   await expect(sandbox.getByRole('progressbar')).toHaveAttribute('value','2');
