@@ -26,6 +26,8 @@ public class WorkTask {
     @Enumerated(EnumType.STRING) @Column(name="deployment_state", nullable=false, length=30)
     DeploymentState deploymentState = DeploymentState.NOT_PLANNED;
     @Column(name="deployed_at") Instant deployedAt;
+    @Column(name="deployment_start_at") Instant deploymentStartAt;
+    @Column(name="deployment_end_at") Instant deploymentEndAt;
     protected WorkTask() {}
     WorkTask(UUID projectId) {
         id=UUID.randomUUID(); this.projectId=projectId; createdAt=Instant.now();

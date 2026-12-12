@@ -1,7 +1,9 @@
 package com.example.collabtasks.work;
 
 import com.example.collabtasks.workspace.*;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.*;
@@ -27,8 +29,9 @@ public class WorkService {
     }
     public record TaskView(UUID id, UUID projectId, String title, String description, WorkTask.Status status,
             WorkTask.Priority priority, UUID assigneeId, Instant dueAt, Instant createdAt, Instant updatedAt, WarRoomView warRoom,
-            WorkTask.TicketType ticketType, WorkTask.DeploymentState deploymentState, Instant deployedAt) {
-        static TaskView of(WorkTask t) { return new TaskView(t.id,t.projectId,t.title,t.description,t.status,t.priority,t.assigneeId,t.dueAt,t.createdAt,t.updatedAt,WarRoomView.of(t),t.ticketType,t.deploymentState,t.deployedAt); }
+            WorkTask.TicketType ticketType, WorkTask.DeploymentState deploymentState, Instant deployedAt,
+            Instant deploymentStartAt, Instant deploymentEndAt) {
+        static TaskView of(WorkTask t) { return new TaskView(t.id,t.projectId,t.title,t.description,t.status,t.priority,t.assigneeId,t.dueAt,t.createdAt,t.updatedAt,WarRoomView.of(t),t.ticketType,t.deploymentState,t.deployedAt,t.deploymentStartAt,t.deploymentEndAt); }
     }
     public record WarRoomView(UUID id, String state, String joinUrl, Instant openedAt) {
         static WarRoomView of(WorkTask task) {
@@ -52,6 +55,40 @@ public class WorkService {
                 paging(page,size)).map(TaskView::of));
     }
     public record DeploymentSummary(long totalTickets,long notPlanned,long readyForProduction,long deployed) {}
+    @Transactional(readOnly = true)
+    public List<DeploymentWindow> deploymentCalendar(Jwt jwt, UUID workspace, Instant from, Instant to) {
+        access.requireAccess(jwt, workspace, false, false);
+        if (!from.isBefore(to) || Duration.between(from, to).compareTo(Duration.ofDays(45)) > 0)
+            throw bad("Calendar range must be positive and at most 45 days");
+        return tasks.deploymentWindows(workspace, WorkTask.DeploymentState.READY_FOR_PRODUCTION, from, to);
+    }
+
+    public TaskView scheduleDeployment(Jwt jwt, UUID workspace, UUID projectId, UUID taskId,
+            Instant start, Instant end) {
+        access.requireAccess(jwt, workspace, true, true);
+        project(workspace, projectId);
+        WorkTask task = task(projectId, taskId);
+        if (task.deploymentState != WorkTask.DeploymentState.READY_FOR_PRODUCTION)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Move the ticket to Ready for production before scheduling");
+        start = start.truncatedTo(ChronoUnit.MICROS);
+        end = end.truncatedTo(ChronoUnit.MICROS);
+        if (!start.isBefore(end)) throw bad("Deployment window must end after it starts");
+        task.deploymentStartAt = start;
+        task.deploymentEndAt = end;
+        task.updatedAt = Instant.now();
+        return TaskView.of(task);
+    }
+
+    public void clearDeploymentWindow(Jwt jwt, UUID workspace, UUID projectId, UUID taskId) {
+        access.requireAccess(jwt, workspace, true, true);
+        project(workspace, projectId);
+        WorkTask task = task(projectId, taskId);
+        if (task.deploymentStartAt != null) {
+            task.deploymentStartAt = null;
+            task.deploymentEndAt = null;
+            task.updatedAt = Instant.now();
+        }
+    }
     public DeploymentSummary deploymentSummary(Jwt jwt, UUID workspace) {
         access.requireAccess(jwt,workspace,false,false);
         long notPlanned=0,ready=0,deployed=0;
@@ -145,6 +182,10 @@ public class WorkService {
         if (next != WorkTask.DeploymentState.NOT_PLANNED && task.status != WorkTask.Status.DONE)
             throw bad("Complete the ticket before planning or recording production deployment");
         if (next == WorkTask.DeploymentState.DEPLOYED && task.deployedAt == null) task.deployedAt=Instant.now();
+        if (next != WorkTask.DeploymentState.READY_FOR_PRODUCTION) {
+            task.deploymentStartAt = null;
+            task.deploymentEndAt = null;
+        }
         task.deploymentState=next;
     }
     public TaskView deployment(Jwt jwt, UUID workspace, UUID projectId, UUID taskId, WorkTask.DeploymentState state) {

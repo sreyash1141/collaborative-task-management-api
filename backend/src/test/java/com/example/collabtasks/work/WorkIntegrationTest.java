@@ -194,6 +194,45 @@ class WorkIntegrationTest {
         call(post(path),member,unauthorized,403);
     }
 
+    @Test void schedulesWorkspaceDeploymentWindowsAcrossProjectsAndClearsInactiveWindows() throws Exception {
+        String firstPath = base + "/" + project + "/tasks";
+        String otherProject = call(post(base), owner, Map.of("name", "Infrastructure"), 201).get("id").asText();
+        String secondPath = base + "/" + otherProject + "/tasks";
+        String first = firstPath + "/" + call(post(firstPath), owner, task("API release", "DONE", null), 201).get("id").asText();
+        String second = secondPath + "/" + call(post(secondPath), owner, task("Network rollout", "DONE", null), 201).get("id").asText();
+        String suffix = "/deployment/window";
+        String calendar = "/api/workspaces/" + workspace + "/deployments/calendar";
+        String from = "2027-03-01T00:00:00Z", to = "2027-04-01T00:00:00Z";
+        var firstWindow = Map.of("startAt", "2027-02-28T23:00:00Z", "endAt", "2027-03-01T02:00:00Z");
+        var secondWindow = Map.of("startAt", "2027-03-01T01:00:00Z", "endAt", "2027-03-01T03:00:00Z");
+        var ready = Map.of("deploymentState", "READY_FOR_PRODUCTION");
+
+        call(put(first + suffix), owner, firstWindow, 409);
+        call(patch(first + "/deployment"), owner, ready, 200);
+        call(patch(second + "/deployment"), owner, ready, 200);
+        call(put(first + suffix), member, firstWindow, 403);
+        call(put(first + suffix), owner, Map.of("startAt", to, "endAt", from), 400);
+        assertThat(call(put(first + suffix), owner, firstWindow, 200).get("deploymentStartAt").asText())
+                .isEqualTo(firstWindow.get("startAt"));
+        call(put(second + suffix), owner, secondWindow, 200);
+        call(put(first), member, task("API release renamed", "DONE", null), 200);
+
+        JsonNode windows = call(get(calendar).param("from", from).param("to", to), member, null, 200);
+        assertThat(windows.size()).isEqualTo(2);
+        assertThat(windows.get(0).get("title").asText()).isEqualTo("API release renamed");
+        assertThat(windows.get(1).get("projectName").asText()).isEqualTo("Infrastructure");
+        call(get(calendar).param("from", from).param("to", to), outsider, null, 404);
+        call(get(calendar).param("from", to).param("to", from), owner, null, 400);
+        assertThat(call(get(calendar).param("from", "2027-03-01T03:00:00Z").param("to", to),
+                member, null, 200).size()).isZero();
+
+        call(delete(first + suffix), member, null, 403);
+        call(delete(first + suffix), owner, null, 204);
+        assertThat(call(patch(second + "/deployment"), owner,
+                Map.of("deploymentState", "DEPLOYED"), 200).get("deploymentStartAt").isNull()).isTrue();
+        assertThat(call(get(calendar).param("from", from).param("to", to), member, null, 200).size()).isZero();
+    }
+
     private Map<String,Object> task(String title,String status,UUID assignee) {
         Map<String,Object> data=new HashMap<>();
         data.put("title",title); data.put("status",status); data.put("priority","HIGH");

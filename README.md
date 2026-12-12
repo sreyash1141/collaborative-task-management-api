@@ -212,6 +212,12 @@ counts and a donut chart, a ready queue, deployed history with timestamps, and a
 not-planned view. Click a count to change the list or select a ticket to edit it.
 It refreshes every 20 seconds and after edits, and honors reduced-motion preferences.
 
+Open **Calendar** in the production dashboard to see scheduled windows across all
+workspace projects. Select a day to see the tickets, projects, and local times.
+Owners and admins can choose **Schedule window** in the ready queue or edit a
+window from the calendar. Overlap warnings allow the team to decide whether to
+reschedule. Windows that meet at an endpoint are treated as consecutive.
+
 Deployment states are NOT_PLANNED, READY_FOR_PRODUCTION, and DEPLOYED.
 Owners/admins manage them; members can view the panel. A ticket must be DONE before
 entering the production queue, and must be READY_FOR_PRODUCTION before DEPLOYED.
@@ -225,6 +231,11 @@ legacy PUT preserves the existing value.
 - `PATCH /api/workspaces/{workspaceId}/projects/{projectId}/tasks/{taskId}/deployment`:
   `{"deploymentState":"READY_FOR_PRODUCTION"}` or `{"deploymentState":"DEPLOYED"}`.
 - Ticket POST/PUT also accepts deploymentState so edits are atomic.
+- `GET /api/workspaces/{workspaceId}/deployments/calendar?from=…&to=…` lists
+  scheduled ready tickets intersecting an ISO-8601 time range of up to 45 days.
+- `PUT /api/workspaces/{workspaceId}/projects/{projectId}/tasks/{taskId}/deployment/window`
+  saves `startAt` and `endAt` as ISO-8601 timestamps. `DELETE` clears the window.
+  A window is also cleared when a ticket leaves the ready queue.
 
 This is deployment **status tracking**. No endpoint runs production commands or
 deploys code. Migration V6 adds type/deployment fields and consistency constraints.

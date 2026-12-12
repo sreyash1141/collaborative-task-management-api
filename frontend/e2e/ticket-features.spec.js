@@ -61,3 +61,38 @@ test('mobile search and delivery panels fit and can create an incident',async({p
  await expect(page.getByRole('heading',{name:'Mobile incident',exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Write the homepage story',exact:true})).toHaveCount(0);
 });
+
+test('calendar flags cross-project deployment overlaps and updates when a window is removed', async ({page}) => {
+ await page.setViewportSize({width:390,height:844});
+ await page.clock.setFixedTime(new Date(2027, 2, 4, 12));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore the demo'}).click();
+ await page.getByRole('button',{name:'Open navigation'}).click();
+ await page.getByRole('button',{name:'Product experience',exact:true}).click();
+ await page.getByRole('button',{name:'New task',exact:true}).click();
+ await page.getByRole('textbox',{name:'Task title'}).fill('Release onboarding');
+ await page.getByRole('combobox',{name:'Status',exact:true}).selectOption('DONE');
+ await page.getByRole('combobox',{name:'Production status'}).selectOption('READY_FOR_PRODUCTION');
+ await page.getByRole('button',{name:'Create task',exact:true}).click();
+
+ const panel = page.getByRole('region',{name:'Production deployment dashboard'});
+ const row = panel.locator('.deployment-ticket').filter({hasText:'Release onboarding'});
+ await row.getByRole('button',{name:'Schedule window'}).click();
+ const form = panel.getByRole('form',{name:'Deployment window'});
+ await form.getByLabel('Starts').fill('2027-03-04T15:00');
+ await form.getByLabel('Ends').fill('2027-03-04T17:00');
+ await form.getByRole('button',{name:'Save window'}).click();
+ await panel.getByRole('button',{name:'Calendar',exact:true}).click();
+
+ const calendar = panel.getByRole('region',{name:'Production deployment calendar'});
+ await expect(calendar.getByText('2 deployment windows overlap this month.')).toBeVisible();
+ await expect(calendar.getByText('Overlapping deployment',{exact:true})).toHaveCount(2);
+ await expect(calendar.getByText(/Website launch ·/)).toBeVisible();
+ await expect(calendar.getByText(/Product experience ·/)).toBeVisible();
+ expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+ await calendar.locator('.calendar-entry').filter({hasText:'Release onboarding'}).getByRole('button',{name:'Edit window'}).click();
+ await form.getByRole('button',{name:'Remove window'}).click();
+ await expect(calendar.getByText('Overlapping deployment',{exact:true})).toHaveCount(0);
+ await expect(calendar.getByRole('button',{name:'Release onboarding'})).toHaveCount(0);
+ await expect(calendar.getByRole('button',{name:'Kick off the project'})).toBeVisible();
+});

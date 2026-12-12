@@ -2,7 +2,10 @@ package com.example.collabtasks.work;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -26,6 +29,27 @@ public class TicketController {
     @GetMapping("/deployments/summary")
     public WorkService.DeploymentSummary summary(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID workspaceId) {
         return service.deploymentSummary(jwt,workspaceId);
+    }
+
+    @GetMapping("/deployments/calendar")
+    public List<DeploymentWindow> calendar(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID workspaceId,
+            @RequestParam Instant from, @RequestParam Instant to) {
+        return service.deploymentCalendar(jwt, workspaceId, from, to);
+    }
+
+    public record DeploymentWindowRequest(@NotNull Instant startAt, @NotNull Instant endAt) {}
+
+    @PutMapping("/projects/{projectId}/tasks/{taskId}/deployment/window")
+    public WorkService.TaskView schedule(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID workspaceId,
+            @PathVariable UUID projectId, @PathVariable UUID taskId, @Valid @RequestBody DeploymentWindowRequest request) {
+        return service.scheduleDeployment(jwt, workspaceId, projectId, taskId, request.startAt(), request.endAt());
+    }
+
+    @DeleteMapping("/projects/{projectId}/tasks/{taskId}/deployment/window")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void clearSchedule(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID workspaceId,
+            @PathVariable UUID projectId, @PathVariable UUID taskId) {
+        service.clearDeploymentWindow(jwt, workspaceId, projectId, taskId);
     }
 
     public record DeploymentRequest(@NotNull WorkTask.DeploymentState deploymentState) {}

@@ -19,6 +19,11 @@ export function demoData() {
   ];
   const types=['STORY','STORY','TASK','CHANGE_REQUEST','BUG','INCIDENT','CATALOGUE_TASK','SERVICE_REQUEST'];
   const tasks=seed.map((s,i)=>({id:'task-'+i,projectId:'launch',title:s[0],status:s[1],priority:s[2],category:s[3],description:s[4],ticketType:types[i],deploymentState:i===6?'READY_FOR_PRODUCTION':i===7?'DEPLOYED':'NOT_PLANNED',deployedAt:i===7?new Date().toISOString():null,assigneeId:i%3===2?null:'demo-user',dueAt:null,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}));
+  const release = new Date();
+  release.setHours(14, 0, 0, 0);
+  tasks[6].deploymentStartAt = release.toISOString();
+  release.setHours(16);
+  tasks[6].deploymentEndAt = release.toISOString();
   tasks.push({...tasks[0],id:'product-task',projectId:'product',title:'Audit the onboarding flow'});
   return {workspace,projects,tasks};
 }
